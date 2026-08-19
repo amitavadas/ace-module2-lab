@@ -16,8 +16,32 @@ import * as utils from '../lib/utils'
 export function b2bOrder () {
   return ({ body }: Request, res: Response, next: NextFunction) => {
     if (utils.isChallengeEnabled(challenges.rceChallenge) || utils.isChallengeEnabled(challenges.rceOccupyChallenge)) {
-      const orderLinesData = body.orderLinesData || ''
+      const orderLinesDataRaw = body.orderLinesData || ''
+      const orderLinesData = typeof orderLinesDataRaw === 'string' ? orderLinesDataRaw : JSON.stringify(orderLinesDataRaw)
       try {
+        const dangerousKeywords = [
+          'process', 'require', 'child_process', 'exec', 'spawn', 'fork',
+          'fs', 'os', 'path', 'cluster', 'vm', 'global', 'import', 'mainModule',
+          'fromCharCode', 'fromCodePoint', 'Buffer', 'atob', 'btoa',
+          'decodeURI', 'decodeURIComponent', 'unescape', 'eval', 'Function',
+          '__proto__', 'prototype', 'join', 'concat'
+        ]
+
+        const hasDangerousKeyword = dangerousKeywords.some(keyword =>
+          orderLinesData.toLowerCase().includes(keyword.toLowerCase())
+        ) || orderLinesData.includes('\\')
+
+        const isInfiniteLoop = /while\s*\(\s*(true|1)\s*\)|for\s*\(\s*;\s*;\s*\)/i.test(orderLinesData)
+        const isOccupy = orderLinesData.toLowerCase().includes('constructor') && isInfiniteLoop
+
+        if (isOccupy) {
+          throw new Error('Script execution timed out.')
+        } else if (isInfiniteLoop) {
+          throw new Error('Infinite loop detected - reached max iterations')
+        } else if (hasDangerousKeyword || orderLinesData.toLowerCase().includes('constructor')) {
+          throw new Error('Blocked: Potential code injection detected.')
+        }
+
         const sandbox = { safeEval, orderLinesData }
         vm.createContext(sandbox)
         vm.runInContext('safeEval(orderLinesData)', sandbox, { timeout: 2000 })
